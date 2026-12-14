@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Description>BOOTH売上台帳の自動検証(--selftest、無料版の範囲)</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\BoothSalesLedger.Core\BoothSalesLedger.Core.vbproj" />
+  </ItemGroup>
+
+</Project>

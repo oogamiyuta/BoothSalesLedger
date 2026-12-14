@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="src/BoothSalesLedger.Core/BoothSalesLedger.Core.vbproj" />
+  <Project Path="src/BoothSalesLedger.UI/BoothSalesLedger.UI.vbproj" />
+  <Project Path="src/BoothSalesLedger.SelfTest/BoothSalesLedger.SelfTest.vbproj" />
+  <Project Path="src/BoothSalesLedger/BoothSalesLedger.vbproj" />
+</Solution>

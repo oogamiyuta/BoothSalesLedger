@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Description>BOOTH売上台帳の共通集計ロジック(無料版の範囲)</Description>
+  </PropertyGroup>
+
+</Project>

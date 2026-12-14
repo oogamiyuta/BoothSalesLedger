@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Description>BOOTH売上台帳の画面(無料版の範囲)</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\BoothSalesLedger.Core\BoothSalesLedger.Core.vbproj" />
+  </ItemGroup>
+
+</Project>

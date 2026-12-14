@@ -1,0 +1,18 @@
+<Project>
+
+  <PropertyGroup>
+    <RootNamespace>BoothSalesLedger</RootNamespace>
+    <MyType>Empty</MyType>
+    <OptionStrict>On</OptionStrict>
+    <OptionExplicit>On</OptionExplicit>
+    <OptionInfer>On</OptionInfer>
+    <Nullable>disable</Nullable>
+    <Version>1.0.0</Version>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <FileVersion>1.0.0.0</FileVersion>
+    <Product>BOOTH売上台帳</Product>
+    <Company>大狼ユタ</Company>
+    <Copyright>Copyright (c) 2026 大狼ユタ</Copyright>
+  </PropertyGroup>
+
+</Project>

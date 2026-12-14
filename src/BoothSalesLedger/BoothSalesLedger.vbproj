@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AssemblyName>BoothSalesLedger</AssemblyName>
+    <StartupObject>BoothSalesLedger.Program</StartupObject>
+    <Product>BOOTH売上台帳(無料版)</Product>
+    <Description>BOOTHの売上CSVを取り込んで月別・商品別に集計する無料版</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\BoothSalesLedger.UI\BoothSalesLedger.UI.vbproj" />
+    <ProjectReference Include="..\BoothSalesLedger.SelfTest\BoothSalesLedger.SelfTest.vbproj" />
+  </ItemGroup>
+
+</Project>
