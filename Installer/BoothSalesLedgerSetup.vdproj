@@ -111,7 +111,7 @@
             "{1FB2D0AE-D3B9-43D4-B9DD-F88EC61E35DE}:_5320848F468D43D2ABC8DF74A0D9BC81"
             {
             "SourcePath" = "8:..\\src\\BoothSalesLedger\\bin\\Release\\net10.0-windows\\win-x64\\publish\\BoothSalesLedger.exe"
-            "TargetName" = "8:"
+            "TargetName" = "8:BoothSalesLedger.exe"
             "Tag" = "8:"
             "Folder" = "8:_CE96666BDB1C46EA85D73948B52031A2"
             "Condition" = "8:"

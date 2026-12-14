@@ -4,4 +4,5 @@
   <Project Path="src/BoothSalesLedger.SelfTest/BoothSalesLedger.SelfTest.vbproj" />
   <Project Path="src/BoothSalesLedger/BoothSalesLedger.vbproj" />
   <Project Path="src/BoothSalesLedger.Tests/BoothSalesLedger.Tests.vbproj" />
+  <Project Path="Installer/BoothSalesLedgerSetup.vdproj" Type="54435603-DBB4-11D2-8724-00A0C9A8B90C" />
 </Solution>
