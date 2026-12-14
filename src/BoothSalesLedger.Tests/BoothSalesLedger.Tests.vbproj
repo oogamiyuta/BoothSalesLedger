@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <EnableMSTestRunner>true</EnableMSTestRunner>
+    <Description>BOOTH売上台帳のMSTest (Microsoft.Testing.Platform) テスト</Description>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- CPM導入後はDirectory.Packages.propsへ版を移し、Version属性を外す -->
+    <PackageReference Include="MSTest" Version="4.5.3" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\BoothSalesLedger.Core\BoothSalesLedger.Core.vbproj" />
+    <ProjectReference Include="..\BoothSalesLedger.SelfTest\BoothSalesLedger.SelfTest.vbproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="TestData\**\*.verified.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
