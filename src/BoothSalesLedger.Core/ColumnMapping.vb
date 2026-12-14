@@ -14,6 +14,9 @@ Public Class ColumnMapping
     Public Property BoostIndex As Integer = -1
     Public Property RefundIndex As Integer = -1
     Public Property StatusIndex As Integer = -1
+    Public Property ShippingIndex As Integer = -1
+    Public Property ReceiptIndex As Integer = -1
+    Public Property ChannelIndex As Integer = -1
 
     ''' <summary>必須列(日付・金額)が揃っているか。</summary>
     Public ReadOnly Property HasRequired As Boolean
@@ -39,10 +42,13 @@ Public Module ColumnMapper
         {"product", {"商品名", "商品", "アイテム名", "品名", "product", "product_name", "item_name"}},
         {"amount", {"金額", "売上金額", "合計金額", "販売価格", "価格", "小計", "amount", "total", "price", "売上"}},
         {"quantity", {"数量", "個数", "quantity", "qty"}},
-        {"fee", {"手数料", "決済手数料", "サービス利用料", "販売手数料", "fee", "commission"}},
+        {"fee", {"サービス利用料・倉庫発送手数料", "手数料", "決済手数料", "サービス利用料", "販売手数料", "倉庫発送手数料", "fee", "commission"}},
         {"boost", {"boost", "ブースト", "boost金額", "応援金額", "応援"}},
         {"refund", {"返金額", "返金", "refund", "refund_amount"}},
-        {"status", {"ステータス", "状態", "注文ステータス", "status"}}
+        {"status", {"注文状況", "ステータス", "状態", "注文ステータス", "status"}},
+        {"shipping", {"送料（自宅）", "送料(自宅)", "自宅送料", "shipping_home"}},
+        {"receipt", {"受取金額", "receipt", "net_amount"}},
+        {"channel", {"販路", "ショップ名", "店舗名", "channel", "shop_name"}}
     }
 
     Private Function Normalize(header As String) As String
@@ -57,7 +63,7 @@ Public Module ColumnMapper
         Dim normalized = headers.Select(Function(h) Normalize(h)).ToArray()
 
         ' 必須列を先に確定させるため、優先順に判定する
-        Dim order = {"date", "amount", "product", "orderid", "quantity", "fee", "boost", "refund", "status"}
+        Dim order = {"date", "amount", "product", "orderid", "quantity", "fee", "boost", "refund", "status", "shipping", "receipt", "channel"}
         For Each key In order
             Dim idx = FindColumn(normalized, Candidates(key), used)
             If idx >= 0 Then used.Add(idx)
@@ -71,6 +77,9 @@ Public Module ColumnMapper
                 Case "boost" : mapping.BoostIndex = idx
                 Case "refund" : mapping.RefundIndex = idx
                 Case "status" : mapping.StatusIndex = idx
+                Case "shipping" : mapping.ShippingIndex = idx
+                Case "receipt" : mapping.ReceiptIndex = idx
+                Case "channel" : mapping.ChannelIndex = idx
             End Select
         Next
         Return mapping

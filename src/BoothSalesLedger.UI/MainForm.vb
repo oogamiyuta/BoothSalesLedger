@@ -126,32 +126,50 @@ ExportService.Disclaimer}
     Private Sub OnImportClick(sender As Object, e As EventArgs)
         Using dialog As New OpenFileDialog With {
             .Filter = "CSVファイル (*.csv)|*.csv|すべてのファイル (*.*)|*.*",
-            .Title = "BOOTHの売上/注文CSVを選んでください"}
+            .Title = "BOOTHの売上/注文CSVを選んでください(月別CSVは複数選択できます)",
+            .Multiselect = True}
             If dialog.ShowDialog() <> DialogResult.OK Then Return
-            ImportCsvFile(dialog.FileName)
+            ImportCsvFiles(dialog.FileNames)
         End Using
     End Sub
 
-    Private Sub ImportCsvFile(path As String)
+    Private Sub ImportCsvFiles(paths As String())
         Try
-            Dim result = BoothCsvImporter.ImportFile(path)
-            If Not result.Mapping.HasRequired Then
-                ' 自動判定できない場合は手動対応付けを促す
-                Using mappingForm As New MappingForm(result.Headers, result.Mapping)
-                    If mappingForm.ShowDialog() <> DialogResult.OK Then
-                        _statusLabel.Text = "取り込みを中止しました。"
-                        Return
-                    End If
-                    result = BoothCsvImporter.ImportFile(path, mappingForm.Mapping)
-                End Using
+            Dim merged As New ImportResult With {.Mapping = New ColumnMapping()}
+            Dim importedFiles As Integer = 0
+            For Each path In paths
+                Dim result = BoothCsvImporter.ImportFile(path)
+                If Not result.Mapping.HasRequired Then
+                    ' 自動判定できないファイルは手動対応付けを促す。
+                    ' 中止した場合はそのファイルだけを飛ばし、残りは取り込む。
+                    Using mappingForm As New MappingForm(result.Headers, result.Mapping)
+                        If mappingForm.ShowDialog() <> DialogResult.OK Then Continue For
+                        result = BoothCsvImporter.ImportFile(path, mappingForm.Mapping)
+                    End Using
+                End If
+                merged.Warnings.AddRange(result.Warnings)
+                merged.SkippedRows += result.SkippedRows
+                merged.DuplicateRows += BoothCsvImporter.MergeSales(merged.Sales, result.Sales)
+                If merged.Headers.Length = 0 Then merged.Headers = result.Headers
+                merged.Mapping = result.Mapping
+                importedFiles += 1
+            Next
+            If importedFiles = 0 Then
+                _statusLabel.Text = "取り込みを中止しました。"
+                Return
             End If
             _sales.Clear()
-            _sales.AddRange(result.Sales)
-            If _extension IsNot Nothing Then _extension.OnImported(Me, path, result)
+            _sales.AddRange(merged.Sales)
+            If _extension IsNot Nothing Then
+                _extension.OnImported(Me, paths(0), merged)
+            End If
             RefreshAll()
-            Dim warn = If(result.Warnings.Count > 0,
-                          $" 警告{result.Warnings.Count}件: {result.Warnings(0)}", "")
-            _statusLabel.Text = $"{result.Sales.Count}件を取り込みました。{warn}{vbLf}{ExportService.Disclaimer}"
+            Dim warn = If(merged.Warnings.Count > 0,
+                          $" 警告{merged.Warnings.Count}件: {merged.Warnings(0)}", "")
+            Dim dup = If(merged.DuplicateRows > 0,
+                         $" 重複明細{merged.DuplicateRows}件を除外しました。", "")
+            _statusLabel.Text =
+                $"{importedFiles}ファイルから{merged.Sales.Count}件を取り込みました。{dup}{warn}{vbLf}{ExportService.Disclaimer}"
         Catch ex As Exception
             MessageBox.Show($"取り込みに失敗しました。{vbLf}{ex.Message}", "エラー",
                             MessageBoxButtons.OK, MessageBoxIcon.Error)

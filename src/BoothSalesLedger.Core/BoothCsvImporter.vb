@@ -6,13 +6,31 @@ Public Class ImportResult
     Public Property Headers As String() = Array.Empty(Of String)()
     Public Property Mapping As ColumnMapping
     Public Property SkippedRows As Integer
+    Public Property DuplicateRows As Integer
 End Class
 
 ''' <summary>
 ''' BOOTHの売上/注文CSVを取り込む。完全ローカル動作(通信なし)。
 ''' 列名は ColumnMapper の自動判定+手動上書きで吸収する。
+''' BOOTH売上管理CSVでは、1注文で複数バリエーションが買われると同じ注文番号が
+''' 複数行になり、注文日時・送料・手数料・受取金額などの注文単位の値は
+''' 先頭行だけに入る。そのため2行目以降は注文番号で日時と注文状況を引き継ぎ、
+''' 注文単位の金額は先頭行だけに計上する。
 ''' </summary>
 Public Module BoothCsvImporter
+
+    Private Class OrderContext
+        Public Property OrderDate As DateTime
+        Public Property HasDate As Boolean
+        Public Property Status As String = ""
+        Public Property Channel As String = "BOOTH"
+        Public Property SeenRows As Integer
+    End Class
+
+    ' サービス利用料以外の控除として扱うBOOTH実CSVの列。
+    Private ReadOnly OtherDeductionHeaders As String() = {
+        "公認販売手数料", "pixivfactory製造・配送費", "pixivfactory製造配送費"
+    }
 
     Public Function ImportText(csvText As String,
                                Optional manualMapping As ColumnMapping = Nothing) As ImportResult
@@ -35,13 +53,36 @@ Public Module BoothCsvImporter
         End If
 
         Dim m = result.Mapping
+        Dim otherDeductionIndexes = FindOtherDeductionIndexes(result.Headers, m)
+        Dim contexts As New Dictionary(Of String, OrderContext)(StringComparer.Ordinal)
+
         For r = 1 To rows.Count - 1
             Dim row = rows(r)
             If row.All(Function(f) String.IsNullOrWhiteSpace(f)) Then Continue For
 
+            Dim orderId = GetField(row, m.OrderIdIndex).Trim()
+            Dim context As OrderContext = Nothing
+            Dim isContinuation As Boolean = False
+            If orderId <> "" Then
+                If contexts.TryGetValue(orderId, context) Then
+                    isContinuation = context.SeenRows > 0
+                Else
+                    context = New OrderContext()
+                    contexts(orderId) = context
+                End If
+            End If
+
             Dim dateText = GetField(row, m.DateIndex)
             Dim orderDate As DateTime
-            If Not TryParseDate(dateText, orderDate) Then
+            If TryParseDate(dateText, orderDate) Then
+                If context IsNot Nothing Then
+                    context.OrderDate = orderDate
+                    context.HasDate = True
+                End If
+            ElseIf context IsNot Nothing AndAlso context.HasDate Then
+                ' 注文単位の日時が先頭行だけにある複数行注文の2行目以降。
+                orderDate = context.OrderDate
+            Else
                 result.SkippedRows += 1
                 result.Warnings.Add($"{r + 1}行目: 日付を読み取れませんでした({dateText})。")
                 Continue For
@@ -54,13 +95,23 @@ Public Module BoothCsvImporter
                 Continue For
             End If
 
+            Dim status = GetField(row, m.StatusIndex).Trim()
+            If status = "" AndAlso context IsNot Nothing Then status = context.Status
+            If context IsNot Nothing AndAlso status <> "" Then context.Status = status
+
+            Dim channel = GetField(row, m.ChannelIndex).Trim()
+            If channel = "" AndAlso context IsNot Nothing Then channel = context.Channel
+            If channel = "" Then channel = "BOOTH"
+            If context IsNot Nothing Then context.Channel = channel
+
             Dim sale As New SaleRecord With {
-                .OrderId = GetField(row, m.OrderIdIndex).Trim(),
+                .OrderId = orderId,
                 .OrderDate = orderDate,
                 .ProductName = If(String.IsNullOrWhiteSpace(GetField(row, m.ProductIndex)),
                                   "(商品名なし)", GetField(row, m.ProductIndex).Trim()),
                 .Amount = amount,
-                .Status = GetField(row, m.StatusIndex).Trim()
+                .Channel = channel,
+                .Status = status
             }
 
             Dim qty As Integer
@@ -69,21 +120,47 @@ Public Module BoothCsvImporter
             Dim boost As Long
             If TryParseAmount(GetField(row, m.BoostIndex), boost) Then sale.BoostAmount = boost
 
+            ' 送料・手数料・受取金額・その他控除は注文単位の値なので、
+            ' 同じ注文の2行目以降では空欄を推定計算で埋めず、0として扱う。
+            Dim shipping As Long
+            If TryParseAmount(GetField(row, m.ShippingIndex), shipping) Then
+                sale.ShippingAmount = shipping
+            End If
+
             Dim fee As Long
             If m.FeeIndex >= 0 AndAlso TryParseAmount(GetField(row, m.FeeIndex), fee) Then
-                sale.ActualFee = fee
+                ' BOOTH実CSVの手数料は負数で出力される。
+                sale.ActualFee = Math.Abs(fee)
+            ElseIf isContinuation AndAlso m.FeeIndex >= 0 Then
+                sale.ActualFee = 0
+            End If
+
+            For Each idx In otherDeductionIndexes
+                Dim deduction As Long
+                If TryParseAmount(GetField(row, idx), deduction) Then
+                    sale.OtherDeductions += Math.Abs(deduction)
+                End If
+            Next
+
+            Dim receipt As Long
+            If TryParseAmount(GetField(row, m.ReceiptIndex), receipt) Then
+                sale.ActualReceipt = receipt
             End If
 
             Dim refund As Long
             If TryParseAmount(GetField(row, m.RefundIndex), refund) AndAlso refund <> 0 Then
                 sale.RefundAmount = Math.Abs(refund)
             ElseIf sale.Status.Contains("返金") OrElse sale.Status.Contains("キャンセル") Then
-                ' ステータスが返金/キャンセルで返金額列が無い場合は全額返金として扱う
+                ' ステータスが返金/キャンセルで返金額列が無い場合は全額返金として扱う。
+                ' 返金時に手数料が戻るかは実データ未確認のため、手数料は控除したままにする。
                 sale.RefundAmount = sale.GrossTotal
             End If
 
             result.Sales.Add(sale)
+            If context IsNot Nothing Then context.SeenRows += 1
         Next
+
+        ReconcileReceipts(result.Sales)
         Return result
     End Function
 
@@ -91,6 +168,106 @@ Public Module BoothCsvImporter
                                Optional manualMapping As ColumnMapping = Nothing) As ImportResult
         Return ImportText(CsvParser.ReadFileText(path), manualMapping)
     End Function
+
+    ''' <summary>
+    ''' 月別に分かれた複数CSVを取り込み、同じ明細の重複を除いて1つの結果にまとめる。
+    ''' BOOTH売上管理CSVは1回の発行が最大31日分のため、年次集計にはこの経路を使う。
+    ''' </summary>
+    Public Function ImportFiles(paths As IEnumerable(Of String)) As ImportResult
+        Dim merged As New ImportResult With {.Mapping = New ColumnMapping()}
+        For Each path In paths
+            Dim one = ImportFile(path)
+            merged.Warnings.AddRange(one.Warnings)
+            merged.SkippedRows += one.SkippedRows
+            merged.DuplicateRows += MergeSales(merged.Sales, one.Sales)
+            If merged.Headers.Length = 0 Then merged.Headers = one.Headers
+            If one.Mapping IsNot Nothing AndAlso one.Mapping.HasRequired Then
+                merged.Mapping = one.Mapping
+            End If
+        Next
+        Return merged
+    End Function
+
+    ''' <summary>既存明細へ追加し、重複として除いた件数を返す。</summary>
+    Public Function MergeSales(existing As List(Of SaleRecord),
+                               incoming As IEnumerable(Of SaleRecord)) As Integer
+        Dim keys As New HashSet(Of String)(StringComparer.Ordinal)
+        For Each sale In existing
+            Dim key = SaleKey(sale)
+            If key <> "" Then keys.Add(key)
+        Next
+
+        Dim duplicates As Integer = 0
+        For Each sale In incoming
+            Dim key = SaleKey(sale)
+            If key <> "" AndAlso keys.Contains(key) Then
+                duplicates += 1
+                Continue For
+            End If
+            If key <> "" Then keys.Add(key)
+            existing.Add(sale)
+        Next
+        Return duplicates
+    End Function
+
+    Private Function SaleKey(sale As SaleRecord) As String
+        If String.IsNullOrWhiteSpace(sale.OrderId) Then Return ""
+        Return String.Join("|", {
+            sale.OrderId.Trim(),
+            sale.OrderDate.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
+            sale.ProductName.Trim(),
+            sale.Amount.ToString(CultureInfo.InvariantCulture),
+            sale.Quantity.ToString(CultureInfo.InvariantCulture),
+            sale.BoostAmount.ToString(CultureInfo.InvariantCulture),
+            sale.ShippingAmount.ToString(CultureInfo.InvariantCulture),
+            If(sale.ActualFee.HasValue,
+               sale.ActualFee.Value.ToString(CultureInfo.InvariantCulture), ""),
+            sale.RefundAmount.ToString(CultureInfo.InvariantCulture),
+            sale.Status.Trim(),
+            sale.Channel.Trim()})
+    End Function
+
+    Private Function FindOtherDeductionIndexes(headers As String(),
+                                               mapping As ColumnMapping) As List(Of Integer)
+        Dim indexes As New List(Of Integer)
+        For i = 0 To headers.Length - 1
+            If i = mapping.FeeIndex Then Continue For
+            Dim normalized = If(headers(i), "").Trim().
+                Replace(" ", "").Replace("　", "").ToLowerInvariant()
+            If OtherDeductionHeaders.Contains(normalized) Then indexes.Add(i)
+        Next
+        Return indexes
+    End Function
+
+    ''' <summary>
+    ''' 受取金額がある注文は、明細から計算した手取りとの差額をその他控除へ寄せて
+    ''' 受取金額と一致させる。匿名配送の差額など、列として拾い切れない控除を吸収する。
+    ''' 返金・キャンセル注文は受取金額の意味が通常注文と異なる可能性があるため対象外。
+    ''' </summary>
+    Private Sub ReconcileReceipts(sales As List(Of SaleRecord))
+        Dim groups = sales.
+            Where(Function(s) s.OrderId <> "").
+            GroupBy(Function(s) s.OrderId)
+        For Each group In groups
+            Dim receiptSale = group.FirstOrDefault(Function(s) s.ActualReceipt.HasValue)
+            If receiptSale Is Nothing Then Continue For
+            If group.Any(Function(s) s.RefundAmount <> 0 OrElse
+                                     s.Status.Contains("返金") OrElse
+                                     s.Status.Contains("キャンセル")) Then Continue For
+            Dim difference = group.Sum(Function(s) s.Net) - receiptSale.ActualReceipt.Value
+            If difference <> 0 Then receiptSale.OtherDeductions += difference
+        Next
+
+        ' 注文番号が無い単独行でも、受取金額があれば同じ調整を行う。
+        For Each sale In sales.Where(Function(s) s.OrderId = "" AndAlso
+                                                 s.ActualReceipt.HasValue AndAlso
+                                                 s.RefundAmount = 0 AndAlso
+                                                 Not s.Status.Contains("返金") AndAlso
+                                                 Not s.Status.Contains("キャンセル"))
+            Dim difference = sale.Net - sale.ActualReceipt.Value
+            If difference <> 0 Then sale.OtherDeductions += difference
+        Next
+    End Sub
 
     Private Function GetField(row As String(), index As Integer) As String
         If index < 0 OrElse index >= row.Length Then Return ""
