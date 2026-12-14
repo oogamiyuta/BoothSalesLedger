@@ -3,4 +3,5 @@
   <Project Path="src/BoothSalesLedger.UI/BoothSalesLedger.UI.vbproj" />
   <Project Path="src/BoothSalesLedger.SelfTest/BoothSalesLedger.SelfTest.vbproj" />
   <Project Path="src/BoothSalesLedger/BoothSalesLedger.vbproj" />
+  <Project Path="src/BoothSalesLedger.Tests/BoothSalesLedger.Tests.vbproj" />
 </Solution>
