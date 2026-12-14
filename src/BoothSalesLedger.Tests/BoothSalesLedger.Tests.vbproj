@@ -8,7 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <!-- CPM導入後はDirectory.Packages.propsへ版を移し、Version属性を外す -->
-    <PackageReference Include="MSTest" Version="4.5.3" />
+    <PackageReference Include="MSTest" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\BoothSalesLedger.Core\BoothSalesLedger.Core.vbproj" />
