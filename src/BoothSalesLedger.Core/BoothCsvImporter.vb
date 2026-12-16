@@ -239,10 +239,13 @@ Public Module BoothCsvImporter
 
     ''' <summary>
     ''' 明細の同一性キー。注文番号が無いCSVでも期間重なりの再取込を
-    ''' 二重計上しないよう、全項目からキーを作る(注文番号は空文字として含む)。
+    ''' 二重計上しないよう項目からキーを作る(注文番号は空文字として含む)。
+    ''' 手数料実額・その他控除・受取金額は、列の有無が違うCSV同士でも
+    ''' 同一明細として扱えるようキーに含めない(任意の付加情報のため)。
+    ''' 項目境界が曖昧にならないよう長さ付きで符号化する。
     ''' </summary>
     Private Function SaleKey(sale As SaleRecord) As String
-        Return String.Join("|", {
+        Dim fields = {
             If(sale.OrderId, "").Trim(),
             sale.OrderDate.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
             If(sale.ProductName, "").Trim(),
@@ -250,14 +253,11 @@ Public Module BoothCsvImporter
             sale.Quantity.ToString(CultureInfo.InvariantCulture),
             sale.BoostAmount.ToString(CultureInfo.InvariantCulture),
             sale.ShippingAmount.ToString(CultureInfo.InvariantCulture),
-            If(sale.ActualFee.HasValue,
-               sale.ActualFee.Value.ToString(CultureInfo.InvariantCulture), ""),
-            sale.OtherDeductions.ToString(CultureInfo.InvariantCulture),
-            If(sale.ActualReceipt.HasValue,
-               sale.ActualReceipt.Value.ToString(CultureInfo.InvariantCulture), ""),
             sale.RefundAmount.ToString(CultureInfo.InvariantCulture),
             If(sale.Status, "").Trim(),
-            If(sale.Channel, "").Trim()})
+            If(sale.Channel, "").Trim()}
+        Return String.Join("|", fields.Select(
+            Function(f) f.Length.ToString(CultureInfo.InvariantCulture) & ":" & f))
     End Function
 
     Private Function FindOtherDeductionIndexes(headers As String(),

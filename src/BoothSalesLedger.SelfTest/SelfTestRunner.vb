@@ -296,6 +296,30 @@ Public Module SelfTestRunner
         h.Check("冪等取込 注文番号なし再取込",
                 BoothCsvImporter.MergeSales(noIdLedger, noId.Sales), 1)
         h.Check("冪等取込 注文番号なし件数不変", noIdLedger.Count, 1)
+
+        ' 列構成が違うCSV(受取金額・手数料列の有無)でも同一明細として扱う
+        Dim withReceipt = BoothCsvImporter.ImportText(
+            "注文番号,注文日時,商品名,金額,手数料,受取金額" & vbLf &
+            "C020,2026/04/02,商品Y,1000,-101,899" & vbLf)
+        Dim withoutReceipt = BoothCsvImporter.ImportText(
+            "注文番号,注文日時,商品名,金額" & vbLf &
+            "C020,2026/04/02,商品Y,1000" & vbLf)
+        Dim schemaLedger As New List(Of SaleRecord)(withReceipt.Sales)
+        h.Check("冪等取込 列構成違いでも重複",
+                BoothCsvImporter.MergeSales(schemaLedger, withoutReceipt.Sales), 1)
+        h.Check("冪等取込 列構成違いで件数不変", schemaLedger.Count, 1)
+
+        ' 商品名に区切り文字が含まれても別明細と衝突しない
+        Dim tricky1 As New SaleRecord With {
+            .OrderDate = New DateTime(2026, 4, 3), .ProductName = "A|2",
+            .Amount = 5, .Quantity = 1, .BoostAmount = 0}
+        Dim tricky2 As New SaleRecord With {
+            .OrderDate = New DateTime(2026, 4, 3), .ProductName = "A",
+            .Amount = 2, .Quantity = 5, .BoostAmount = 1}
+        Dim trickyLedger As New List(Of SaleRecord) From {tricky1}
+        h.Check("冪等取込 区切り文字入り商品名は別明細",
+                BoothCsvImporter.MergeSales(trickyLedger, {tricky2}), 0)
+        h.Check("冪等取込 区切り文字入りでも両方入る", trickyLedger.Count, 2)
     End Sub
 
     Private Sub TestMappingPreviewAndErrorRows(h As SelfTestHarness)

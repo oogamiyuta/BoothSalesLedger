@@ -51,6 +51,10 @@ Public Class MainForm
             .FlowDirection = FlowDirection.LeftToRight}
         Dim importButton As New Button With {.Text = "CSVを取り込む", .AutoSize = True}
         AddHandler importButton.Click, AddressOf OnImportClick
+        Dim mappingImportButton As New Button With {
+            .Text = "列対応付けして取り込む", .AutoSize = True}
+        AddHandler mappingImportButton.Click,
+            Sub() OnImportClick(mappingImportButton, EventArgs.Empty, True)
         Dim monthlyExportButton As New Button With {.Text = "月別CSVを書き出す", .AutoSize = True}
         AddHandler monthlyExportButton.Click, AddressOf OnMonthlyExportClick
         _yearBox = New NumericUpDown With {
@@ -59,6 +63,7 @@ Public Class MainForm
         Dim resetButton As New Button With {.Text = "取込をリセット", .AutoSize = True}
         AddHandler resetButton.Click, AddressOf OnResetClick
         topPanel.Controls.Add(importButton)
+        topPanel.Controls.Add(mappingImportButton)
         topPanel.Controls.Add(resetButton)
         topPanel.Controls.Add(monthlyExportButton)
         topPanel.Controls.Add(New Label With {.Text = "対象年:", .AutoSize = True,
@@ -126,23 +131,27 @@ ExportService.Disclaimer}
             .RowHeadersVisible = False, .SelectionMode = DataGridViewSelectionMode.FullRowSelect}
     End Function
 
-    Private Sub OnImportClick(sender As Object, e As EventArgs)
+    Private Sub OnImportClick(sender As Object, e As EventArgs,
+                              Optional alwaysShowMapping As Boolean = False)
         Using dialog As New OpenFileDialog With {
             .Filter = "CSVファイル (*.csv)|*.csv|すべてのファイル (*.*)|*.*",
             .Title = "BOOTHの売上/注文CSVを選んでください(月別CSVは複数選択できます)",
             .Multiselect = True}
             If dialog.ShowDialog() <> DialogResult.OK Then Return
-            ImportCsvFiles(dialog.FileNames)
+            ImportCsvFiles(dialog.FileNames, alwaysShowMapping)
         End Using
     End Sub
 
-    Private Sub ImportCsvFiles(paths As String())
+    Private Sub ImportCsvFiles(paths As String(),
+                               Optional alwaysShowMapping As Boolean = False)
         Try
             Dim merged As New ImportResult With {.Mapping = New ColumnMapping()}
             Dim importedFiles As Integer = 0
+            Dim previewHeaders As String() = Nothing
+            Dim previewMapping As ColumnMapping = Nothing
             For Each path In paths
                 Dim result = BoothCsvImporter.ImportFile(path)
-                If Not result.Mapping.HasRequired Then
+                If alwaysShowMapping OrElse Not result.Mapping.HasRequired Then
                     ' 自動判定できないファイルは手動対応付けを促す。
                     ' 中止した場合はそのファイルだけを飛ばし、残りは取り込む。
                     Using mappingForm As New MappingForm(result.Headers, result.Mapping)
@@ -154,10 +163,20 @@ ExportService.Disclaimer}
                 merged.ErrorRows.AddRange(result.ErrorRows)
                 merged.SkippedRows += result.SkippedRows
                 merged.DuplicateRows += BoothCsvImporter.MergeSales(merged.Sales, result.Sales)
-                If merged.Headers.Length = 0 Then merged.Headers = result.Headers
-                merged.Mapping = result.Mapping
+                ' プレビューでは同じファイルのヘッダーと対応付けを組で表示する
+                If previewHeaders Is Nothing OrElse result.ErrorRows.Count > 0 Then
+                    If previewHeaders Is Nothing OrElse
+                       merged.ErrorRows.Count = result.ErrorRows.Count Then
+                        previewHeaders = result.Headers
+                        previewMapping = result.Mapping
+                    End If
+                End If
                 importedFiles += 1
             Next
+            If previewHeaders IsNot Nothing Then
+                merged.Headers = previewHeaders
+                merged.Mapping = previewMapping
+            End If
             If importedFiles = 0 Then
                 _statusLabel.Text = "取り込みを中止しました。"
                 Return
