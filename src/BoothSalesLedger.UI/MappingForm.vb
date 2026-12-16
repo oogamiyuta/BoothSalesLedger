@@ -13,17 +13,15 @@ Public Class MappingForm
     Private ReadOnly _headers As String()
     Private ReadOnly _combos As New Dictionary(Of String, ComboBox)
 
-    Private Shared ReadOnly Items As (Key As String, Label As String)() = {
-        ("date", "注文日時(必須)"), ("amount", "金額(必須)"), ("product", "商品名"),
-        ("orderid", "注文番号"), ("quantity", "数量"), ("fee", "手数料"),
-        ("boost", "BOOST"), ("refund", "返金額"), ("status", "ステータス")
-    }
+    ' 項目一覧はCoreの定義を共有する(送料・受取金額・販路を含む、decision111)
+    Private Shared ReadOnly Items As (Key As String, Label As String)() =
+        ColumnMapping.ItemLabels
 
     Public Sub New(headers As String(), initial As ColumnMapping)
         _headers = headers
         Mapping = initial
         Text = "CSV列の対応付け"
-        Size = New Size(460, 520)
+        Size = New Size(480, 620)
         Font = New Font("Yu Gothic UI", 9.5F)
         FormBorderStyle = FormBorderStyle.FixedDialog
         MaximizeBox = False
@@ -66,34 +64,23 @@ Public Class MappingForm
     End Sub
 
     Private Function GetIndex(mapping As ColumnMapping, key As String) As Integer
-        Select Case key
-            Case "date" : Return mapping.DateIndex
-            Case "amount" : Return mapping.AmountIndex
-            Case "product" : Return mapping.ProductIndex
-            Case "orderid" : Return mapping.OrderIdIndex
-            Case "quantity" : Return mapping.QuantityIndex
-            Case "fee" : Return mapping.FeeIndex
-            Case "boost" : Return mapping.BoostIndex
-            Case "refund" : Return mapping.RefundIndex
-            Case "status" : Return mapping.StatusIndex
-            Case Else : Return -1
-        End Select
+        Return mapping.GetIndex(key)
     End Function
 
     Private Sub OnOkClick(sender As Object, e As EventArgs)
-        Dim m As New ColumnMapping With {
-            .DateIndex = _combos("date").SelectedIndex - 1,
-            .AmountIndex = _combos("amount").SelectedIndex - 1,
-            .ProductIndex = _combos("product").SelectedIndex - 1,
-            .OrderIdIndex = _combos("orderid").SelectedIndex - 1,
-            .QuantityIndex = _combos("quantity").SelectedIndex - 1,
-            .FeeIndex = _combos("fee").SelectedIndex - 1,
-            .BoostIndex = _combos("boost").SelectedIndex - 1,
-            .RefundIndex = _combos("refund").SelectedIndex - 1,
-            .StatusIndex = _combos("status").SelectedIndex - 1
-        }
+        Dim m As New ColumnMapping()
+        For Each item In Items
+            m.SetIndex(item.Key, _combos(item.Key).SelectedIndex - 1)
+        Next
         If Not m.HasRequired Then
             MessageBox.Show("注文日時と金額の列は必須です。", "確認",
+                            MessageBoxButtons.OK, MessageBoxIcon.Warning)
+            DialogResult = DialogResult.None
+            Return
+        End If
+        Dim problems = m.DuplicateColumnProblems()
+        If problems.Count > 0 Then
+            MessageBox.Show(String.Join(vbLf, problems), "列の重複",
                             MessageBoxButtons.OK, MessageBoxIcon.Warning)
             DialogResult = DialogResult.None
             Return

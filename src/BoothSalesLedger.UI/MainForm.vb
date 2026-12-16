@@ -56,7 +56,10 @@ Public Class MainForm
         _yearBox = New NumericUpDown With {
             .Minimum = 2000, .Maximum = 2100, .Value = DateTime.Now.Year, .Width = 70}
         AddHandler _yearBox.ValueChanged, Sub() RefreshAll()
+        Dim resetButton As New Button With {.Text = "取込をリセット", .AutoSize = True}
+        AddHandler resetButton.Click, AddressOf OnResetClick
         topPanel.Controls.Add(importButton)
+        topPanel.Controls.Add(resetButton)
         topPanel.Controls.Add(monthlyExportButton)
         topPanel.Controls.Add(New Label With {.Text = "対象年:", .AutoSize = True,
                                               .Margin = New Padding(16, 6, 2, 0)})
@@ -148,6 +151,7 @@ ExportService.Disclaimer}
                     End Using
                 End If
                 merged.Warnings.AddRange(result.Warnings)
+                merged.ErrorRows.AddRange(result.ErrorRows)
                 merged.SkippedRows += result.SkippedRows
                 merged.DuplicateRows += BoothCsvImporter.MergeSales(merged.Sales, result.Sales)
                 If merged.Headers.Length = 0 Then merged.Headers = result.Headers
@@ -158,8 +162,12 @@ ExportService.Disclaimer}
                 _statusLabel.Text = "取り込みを中止しました。"
                 Return
             End If
-            _sales.Clear()
-            _sales.AddRange(merged.Sales)
+            ' decision94: 既存明細へ冪等にマージする。期間が重なるCSVを
+            ' 再取込しても重複明細は除外され、二重計上しない。
+            Dim beforeCount = _sales.Count
+            Dim existingDuplicates = BoothCsvImporter.MergeSales(_sales, merged.Sales)
+            merged.DuplicateRows += existingDuplicates
+            Dim addedCount = _sales.Count - beforeCount
             If _extension IsNot Nothing Then
                 _extension.OnImported(Me, paths(0), merged)
             End If
@@ -169,11 +177,29 @@ ExportService.Disclaimer}
             Dim dup = If(merged.DuplicateRows > 0,
                          $" 重複明細{merged.DuplicateRows}件を除外しました。", "")
             _statusLabel.Text =
-                $"{importedFiles}ファイルから{merged.Sales.Count}件を取り込みました。{dup}{warn}{vbLf}{ExportService.Disclaimer}"
+                $"{importedFiles}ファイルから新規{addedCount}件を追加しました(合計{_sales.Count}件)。{dup}{warn}{vbLf}{ExportService.Disclaimer}"
+            If merged.ErrorRows.Count > 0 Then
+                Using preview As New ImportPreviewForm(merged)
+                    preview.ShowDialog(Me)
+                End Using
+            End If
         Catch ex As Exception
             MessageBox.Show($"取り込みに失敗しました。{vbLf}{ex.Message}", "エラー",
                             MessageBoxButtons.OK, MessageBoxIcon.Error)
         End Try
+    End Sub
+
+    Private Sub OnResetClick(sender As Object, e As EventArgs)
+        If _sales.Count = 0 Then Return
+        If MessageBox.Show($"取り込み済みの{_sales.Count}件をすべて消して最初から取り込み直しますか?",
+                           "取込のリセット", MessageBoxButtons.OKCancel,
+                           MessageBoxIcon.Question) <> DialogResult.OK Then Return
+        _sales.Clear()
+        If _extension IsNot Nothing Then
+            _extension.OnImported(Me, "", New ImportResult())
+        End If
+        RefreshAll()
+        _statusLabel.Text = "取り込みをリセットしました。" & vbLf & ExportService.Disclaimer
     End Sub
 
     Private Sub OnMonthlyExportClick(sender As Object, e As EventArgs)

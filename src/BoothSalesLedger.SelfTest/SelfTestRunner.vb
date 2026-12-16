@@ -57,6 +57,8 @@ Public Module SelfTestRunner
             TestRefundByStatus(harness)
             TestBoothRealCsvFormat(harness)
             TestMergeSales(harness)
+            TestIdempotentImport(harness)
+            TestMappingPreviewAndErrorRows(harness)
             TestInvalidRows(harness)
             TestIncomeLine(harness)
             WriteSampleOutputs(harness, fullOutputDir)
@@ -250,6 +252,80 @@ Public Module SelfTestRunner
         Dim duplicates = BoothCsvImporter.MergeSales(merged, second.Sales)
         h.Check("複数CSV 重複明細を除外", duplicates, 5)
         h.Check("複数CSV 重複追加後の件数", merged.Count, 5)
+    End Sub
+
+    Private Sub TestIdempotentImport(h As SelfTestHarness)
+        ' decision94: 期間が重なるCSVを再取込しても二重計上しない
+        Dim jan = BoothCsvImporter.ImportText(
+            "注文番号,注文日時,商品名,金額" & vbLf &
+            "C001,2026/01/10,商品A,1000" & vbLf &
+            "C002,2026/01/20,商品B,500" & vbLf)
+        Dim janFeb = BoothCsvImporter.ImportText(
+            "注文番号,注文日時,商品名,金額" & vbLf &
+            "C001,2026/01/10,商品A,1000" & vbLf &
+            "C002,2026/01/20,商品B,500" & vbLf &
+            "C003,2026/02/05,商品A,1000" & vbLf)
+        Dim ledger As New List(Of SaleRecord)(jan.Sales)
+        Dim dup = BoothCsvImporter.MergeSales(ledger, janFeb.Sales)
+        h.Check("冪等取込 重なり分は重複", dup, 2)
+        h.Check("冪等取込 新規分だけ追加", ledger.Count, 3)
+        Dim dupAgain = BoothCsvImporter.MergeSales(ledger, janFeb.Sales)
+        h.Check("冪等取込 再々取込も全件重複", dupAgain, 3)
+        h.Check("冪等取込 件数不変", ledger.Count, 3)
+        h.Check("冪等取込 手取り不変",
+                Aggregator.TotalRow(ledger, "合計").NetTotal,
+                899L + 427L + 899L)
+
+        ' 同一内容が複数ある正当な明細は潰さない(多重集合照合)
+        Dim twins = BoothCsvImporter.ImportText(
+            "注文番号,注文日時,商品名,金額,数量" & vbLf &
+            "C010,2026/03/01,同額商品,500,1" & vbLf &
+            "C010,2026/03/01,同額商品,500,1" & vbLf)
+        Dim twinLedger As New List(Of SaleRecord)()
+        h.Check("冪等取込 同一明細2件は両方入る",
+                BoothCsvImporter.MergeSales(twinLedger, twins.Sales), 0)
+        h.Check("冪等取込 同一明細の件数", twinLedger.Count, 2)
+        h.Check("冪等取込 同一明細の再取込は2件重複",
+                BoothCsvImporter.MergeSales(twinLedger, twins.Sales), 2)
+        h.Check("冪等取込 同一明細の件数不変", twinLedger.Count, 2)
+
+        ' 注文番号が無いCSVでも重なりを二重計上しない
+        Dim noId = BoothCsvImporter.ImportText(
+            "注文日時,商品名,金額" & vbLf & "2026/04/01,商品X,1000" & vbLf)
+        Dim noIdLedger As New List(Of SaleRecord)(noId.Sales)
+        h.Check("冪等取込 注文番号なし再取込",
+                BoothCsvImporter.MergeSales(noIdLedger, noId.Sales), 1)
+        h.Check("冪等取込 注文番号なし件数不変", noIdLedger.Count, 1)
+    End Sub
+
+    Private Sub TestMappingPreviewAndErrorRows(h As SelfTestHarness)
+        ' decision111: 列名ベースの対応付け表示とエラー行プレビュー
+        Dim csv = "注文日時,商品名,金額,送料(自宅),販路" & vbLf &
+                  "2026/05/01,正常商品,1000,250,BOOTH" & vbLf &
+                  "not-a-date,不正日付,1000,0,BOOTH" & vbLf &
+                  "2026/05/03,不正金額,abc,0,BOOTH" & vbLf
+        Dim imported = BoothCsvImporter.ImportText(csv)
+        h.Check("エラー行プレビュー 正常分", imported.Sales.Count, 1)
+        h.Check("エラー行プレビュー 件数", imported.ErrorRows.Count, 2)
+        h.Check("エラー行プレビュー 行番号", imported.ErrorRows(0).RowNumber, 3)
+        h.CheckTrue("エラー行プレビュー 理由",
+                    imported.ErrorRows(0).Reason.Contains("日付"), imported.ErrorRows(0).Reason)
+        h.CheckTrue("エラー行プレビュー 元の行",
+                    imported.ErrorRows(1).RawText.Contains("不正金額"),
+                    imported.ErrorRows(1).RawText)
+        Dim describe = imported.Mapping.Describe(imported.Headers)
+        h.CheckTrue("マッピング表示 送料(自宅)",
+                    describe.Any(Function(r) r.Label = "送料(自宅)" AndAlso
+                                             r.ColumnName.Contains("送料(自宅)")),
+                    String.Join(" / ", describe.Select(Function(r) r.Label & "=" & r.ColumnName)))
+        h.CheckTrue("マッピング表示 販路",
+                    describe.Any(Function(r) r.Label = "販路" AndAlso
+                                             r.ColumnName.Contains("販路")), "")
+        Dim duplicated As New ColumnMapping With {.DateIndex = 0, .AmountIndex = 0}
+        h.Check("マッピング表示 重複列を検出",
+                duplicated.DuplicateColumnProblems().Count, 1)
+        h.Check("マッピング表示 正常時は重複なし",
+                imported.Mapping.DuplicateColumnProblems().Count, 0)
     End Sub
 
     Private Sub TestInvalidRows(h As SelfTestHarness)
