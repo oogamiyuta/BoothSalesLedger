@@ -31,6 +31,80 @@ Public Class ColumnMapping
         If AmountIndex < 0 Then missing.Add("金額")
         Return missing
     End Function
+
+    ''' <summary>項目キーと表示名(decision111: 列名ベースのマッピング表示用)。</summary>
+    Public Shared ReadOnly ItemLabels As (Key As String, Label As String)() = {
+        ("date", "注文日時(必須)"), ("amount", "金額(必須)"), ("product", "商品名"),
+        ("orderid", "注文番号"), ("quantity", "数量"), ("fee", "手数料"),
+        ("boost", "BOOST"), ("refund", "返金額"), ("status", "ステータス"),
+        ("shipping", "送料(自宅)"), ("receipt", "受取金額"), ("channel", "販路")
+    }
+
+    Public Function GetIndex(key As String) As Integer
+        Select Case key
+            Case "date" : Return DateIndex
+            Case "amount" : Return AmountIndex
+            Case "product" : Return ProductIndex
+            Case "orderid" : Return OrderIdIndex
+            Case "quantity" : Return QuantityIndex
+            Case "fee" : Return FeeIndex
+            Case "boost" : Return BoostIndex
+            Case "refund" : Return RefundIndex
+            Case "status" : Return StatusIndex
+            Case "shipping" : Return ShippingIndex
+            Case "receipt" : Return ReceiptIndex
+            Case "channel" : Return ChannelIndex
+            Case Else : Return -1
+        End Select
+    End Function
+
+    Public Sub SetIndex(key As String, index As Integer)
+        Select Case key
+            Case "date" : DateIndex = index
+            Case "amount" : AmountIndex = index
+            Case "product" : ProductIndex = index
+            Case "orderid" : OrderIdIndex = index
+            Case "quantity" : QuantityIndex = index
+            Case "fee" : FeeIndex = index
+            Case "boost" : BoostIndex = index
+            Case "refund" : RefundIndex = index
+            Case "status" : StatusIndex = index
+            Case "shipping" : ShippingIndex = index
+            Case "receipt" : ReceiptIndex = index
+            Case "channel" : ChannelIndex = index
+        End Select
+    End Sub
+
+    ''' <summary>同じ列を複数項目へ割り当てていないか。問題があれば説明文を返す。</summary>
+    Public Function DuplicateColumnProblems() As List(Of String)
+        Dim problems As New List(Of String)
+        Dim seen As New Dictionary(Of Integer, String)
+        For Each item In ItemLabels
+            Dim idx = GetIndex(item.Key)
+            If idx < 0 Then Continue For
+            Dim firstLabel As String = Nothing
+            If seen.TryGetValue(idx, firstLabel) Then
+                problems.Add($"{idx + 1}列目が「{firstLabel}」と「{item.Label}」の両方に割り当てられています")
+            Else
+                seen(idx) = item.Label
+            End If
+        Next
+        Return problems
+    End Function
+
+    ''' <summary>対応付けのプレビュー行(項目名、列名)。未対応は「(使わない)」。</summary>
+    Public Function Describe(headers As String()) As List(Of (Label As String, ColumnName As String))
+        Dim rows As New List(Of (Label As String, ColumnName As String))
+        For Each item In ItemLabels
+            Dim idx = GetIndex(item.Key)
+            Dim name = "(使わない)"
+            If idx >= 0 AndAlso headers IsNot Nothing AndAlso idx < headers.Length Then
+                name = $"{idx + 1}列目: {headers(idx)}"
+            End If
+            rows.Add((item.Label, name))
+        Next
+        Return rows
+    End Function
 End Class
 
 Public Module ColumnMapper

@@ -51,12 +51,20 @@ Public Class MainForm
             .FlowDirection = FlowDirection.LeftToRight}
         Dim importButton As New Button With {.Text = "CSVを取り込む", .AutoSize = True}
         AddHandler importButton.Click, AddressOf OnImportClick
+        Dim mappingImportButton As New Button With {
+            .Text = "列対応付けして取り込む", .AutoSize = True}
+        AddHandler mappingImportButton.Click,
+            Sub() OnImportClick(mappingImportButton, EventArgs.Empty, True)
         Dim monthlyExportButton As New Button With {.Text = "月別CSVを書き出す", .AutoSize = True}
         AddHandler monthlyExportButton.Click, AddressOf OnMonthlyExportClick
         _yearBox = New NumericUpDown With {
             .Minimum = 2000, .Maximum = 2100, .Value = DateTime.Now.Year, .Width = 70}
         AddHandler _yearBox.ValueChanged, Sub() RefreshAll()
+        Dim resetButton As New Button With {.Text = "取込をリセット", .AutoSize = True}
+        AddHandler resetButton.Click, AddressOf OnResetClick
         topPanel.Controls.Add(importButton)
+        topPanel.Controls.Add(mappingImportButton)
+        topPanel.Controls.Add(resetButton)
         topPanel.Controls.Add(monthlyExportButton)
         topPanel.Controls.Add(New Label With {.Text = "対象年:", .AutoSize = True,
                                               .Margin = New Padding(16, 6, 2, 0)})
@@ -97,10 +105,11 @@ Public Class MainForm
             .Text =
 "有料版のご案内" & vbCrLf & vbCrLf &
 "BOOTH売上台帳の有料版(1,480円、BOOTHで販売)では、次の機能が使えます。" & vbCrLf & vbCrLf &
-"・経費入力と家事按分(按分率%指定、ローカル保存)" & vbCrLf &
-"・複数販路の集計(販路列があるCSVに対応)" & vbCrLf &
-"・確定申告の転記用一覧とCSV書き出し(収入金額・必要経費・所得見込み・月別内訳)" & vbCrLf &
-"・年次比較(前年差・前年比)" & vbCrLf & vbCrLf &
+"・経費入力と家事按分(按分率%指定、ローカル保存)、領収書添付" & vbCrLf &
+"・複数販路の集計(販路列があるCSVに対応)、商品名の名寄せ統合集計" & vbCrLf &
+"・確定申告の転記用一覧とCSV書き出し、会計ソフト向け月次/仕訳CSV(科目マッピング付き)" & vbCrLf &
+"・年次比較(前年差・前年比)と販路別・月別ドリルダウン" & vbCrLf &
+"・販路別・月次の入金照合(手数料差額の警告表示)" & vbCrLf & vbCrLf &
 "無料版では、CSV取り込みと月別・商品別集計、月別集計CSVの書き出し、" &
 "副業20万円ラインの目安表示(経費なし)が使えます。" & vbCrLf & vbCrLf &
 ExportService.Disclaimer}
@@ -123,23 +132,27 @@ ExportService.Disclaimer}
             .RowHeadersVisible = False, .SelectionMode = DataGridViewSelectionMode.FullRowSelect}
     End Function
 
-    Private Sub OnImportClick(sender As Object, e As EventArgs)
+    Private Sub OnImportClick(sender As Object, e As EventArgs,
+                              Optional alwaysShowMapping As Boolean = False)
         Using dialog As New OpenFileDialog With {
             .Filter = "CSVファイル (*.csv)|*.csv|すべてのファイル (*.*)|*.*",
             .Title = "BOOTHの売上/注文CSVを選んでください(月別CSVは複数選択できます)",
             .Multiselect = True}
             If dialog.ShowDialog() <> DialogResult.OK Then Return
-            ImportCsvFiles(dialog.FileNames)
+            ImportCsvFiles(dialog.FileNames, alwaysShowMapping)
         End Using
     End Sub
 
-    Private Sub ImportCsvFiles(paths As String())
+    Private Sub ImportCsvFiles(paths As String(),
+                               Optional alwaysShowMapping As Boolean = False)
         Try
             Dim merged As New ImportResult With {.Mapping = New ColumnMapping()}
             Dim importedFiles As Integer = 0
+            Dim previewHeaders As String() = Nothing
+            Dim previewMapping As ColumnMapping = Nothing
             For Each path In paths
                 Dim result = BoothCsvImporter.ImportFile(path)
-                If Not result.Mapping.HasRequired Then
+                If alwaysShowMapping OrElse Not result.Mapping.HasRequired Then
                     ' 自動判定できないファイルは手動対応付けを促す。
                     ' 中止した場合はそのファイルだけを飛ばし、残りは取り込む。
                     Using mappingForm As New MappingForm(result.Headers, result.Mapping)
@@ -148,18 +161,33 @@ ExportService.Disclaimer}
                     End Using
                 End If
                 merged.Warnings.AddRange(result.Warnings)
+                merged.ErrorRows.AddRange(result.ErrorRows)
                 merged.SkippedRows += result.SkippedRows
                 merged.DuplicateRows += BoothCsvImporter.MergeSales(merged.Sales, result.Sales)
-                If merged.Headers.Length = 0 Then merged.Headers = result.Headers
-                merged.Mapping = result.Mapping
+                ' プレビューでは同じファイルのヘッダーと対応付けを組で表示する
+                If previewHeaders Is Nothing OrElse result.ErrorRows.Count > 0 Then
+                    If previewHeaders Is Nothing OrElse
+                       merged.ErrorRows.Count = result.ErrorRows.Count Then
+                        previewHeaders = result.Headers
+                        previewMapping = result.Mapping
+                    End If
+                End If
                 importedFiles += 1
             Next
+            If previewHeaders IsNot Nothing Then
+                merged.Headers = previewHeaders
+                merged.Mapping = previewMapping
+            End If
             If importedFiles = 0 Then
                 _statusLabel.Text = "取り込みを中止しました。"
                 Return
             End If
-            _sales.Clear()
-            _sales.AddRange(merged.Sales)
+            ' decision94: 既存明細へ冪等にマージする。期間が重なるCSVを
+            ' 再取込しても重複明細は除外され、二重計上しない。
+            Dim beforeCount = _sales.Count
+            Dim existingDuplicates = BoothCsvImporter.MergeSales(_sales, merged.Sales)
+            merged.DuplicateRows += existingDuplicates
+            Dim addedCount = _sales.Count - beforeCount
             If _extension IsNot Nothing Then
                 _extension.OnImported(Me, paths(0), merged)
             End If
@@ -169,11 +197,29 @@ ExportService.Disclaimer}
             Dim dup = If(merged.DuplicateRows > 0,
                          $" 重複明細{merged.DuplicateRows}件を除外しました。", "")
             _statusLabel.Text =
-                $"{importedFiles}ファイルから{merged.Sales.Count}件を取り込みました。{dup}{warn}{vbLf}{ExportService.Disclaimer}"
+                $"{importedFiles}ファイルから新規{addedCount}件を追加しました(合計{_sales.Count}件)。{dup}{warn}{vbLf}{ExportService.Disclaimer}"
+            If merged.ErrorRows.Count > 0 Then
+                Using preview As New ImportPreviewForm(merged)
+                    preview.ShowDialog(Me)
+                End Using
+            End If
         Catch ex As Exception
             MessageBox.Show($"取り込みに失敗しました。{vbLf}{ex.Message}", "エラー",
                             MessageBoxButtons.OK, MessageBoxIcon.Error)
         End Try
+    End Sub
+
+    Private Sub OnResetClick(sender As Object, e As EventArgs)
+        If _sales.Count = 0 Then Return
+        If MessageBox.Show($"取り込み済みの{_sales.Count}件をすべて消して最初から取り込み直しますか?",
+                           "取込のリセット", MessageBoxButtons.OKCancel,
+                           MessageBoxIcon.Question) <> DialogResult.OK Then Return
+        _sales.Clear()
+        If _extension IsNot Nothing Then
+            _extension.OnImported(Me, "", New ImportResult())
+        End If
+        RefreshAll()
+        _statusLabel.Text = "取り込みをリセットしました。" & vbLf & ExportService.Disclaimer
     End Sub
 
     Private Sub OnMonthlyExportClick(sender As Object, e As EventArgs)

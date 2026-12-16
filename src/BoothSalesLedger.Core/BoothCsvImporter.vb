@@ -1,8 +1,20 @@
 Imports System.Globalization
+Imports System.IO
+
+''' <summary>取り込めなかった行のプレビュー用情報(行番号・理由・元の行)。</summary>
+Public Class ImportRowError
+    ''' <summary>エラー行の出典ファイル名(複数CSV取込時の特定用)。</summary>
+    Public Property SourceName As String = ""
+    Public Property RowNumber As Integer
+    Public Property Reason As String = ""
+    Public Property RawText As String = ""
+End Class
 
 Public Class ImportResult
     Public Property Sales As New List(Of SaleRecord)
     Public Property Warnings As New List(Of String)
+    ''' <summary>エラー行プレビュー(decision111)。Warningsと対応する構造化情報。</summary>
+    Public Property ErrorRows As New List(Of ImportRowError)
     Public Property Headers As String() = Array.Empty(Of String)()
     Public Property Mapping As ColumnMapping
     Public Property SkippedRows As Integer
@@ -85,6 +97,10 @@ Public Module BoothCsvImporter
             Else
                 result.SkippedRows += 1
                 result.Warnings.Add($"{r + 1}行目: 日付を読み取れませんでした({dateText})。")
+                result.ErrorRows.Add(New ImportRowError With {
+                    .RowNumber = r + 1,
+                    .Reason = $"日付を読み取れませんでした({dateText})",
+                    .RawText = CsvParser.JoinRow(row)})
                 Continue For
             End If
 
@@ -92,6 +108,10 @@ Public Module BoothCsvImporter
             If Not TryParseAmount(GetField(row, m.AmountIndex), amount) Then
                 result.SkippedRows += 1
                 result.Warnings.Add($"{r + 1}行目: 金額を読み取れませんでした({GetField(row, m.AmountIndex)})。")
+                result.ErrorRows.Add(New ImportRowError With {
+                    .RowNumber = r + 1,
+                    .Reason = $"金額を読み取れませんでした({GetField(row, m.AmountIndex)})",
+                    .RawText = CsvParser.JoinRow(row)})
                 Continue For
             End If
 
@@ -166,7 +186,11 @@ Public Module BoothCsvImporter
 
     Public Function ImportFile(path As String,
                                Optional manualMapping As ColumnMapping = Nothing) As ImportResult
-        Return ImportText(CsvParser.ReadFileText(path), manualMapping)
+        Dim result = ImportText(CsvParser.ReadFileText(path), manualMapping)
+        For Each errRow In result.ErrorRows
+            errRow.SourceName = IO.Path.GetFileName(path)
+        Next
+        Return result
     End Function
 
     ''' <summary>
@@ -178,6 +202,7 @@ Public Module BoothCsvImporter
         For Each path In paths
             Dim one = ImportFile(path)
             merged.Warnings.AddRange(one.Warnings)
+            merged.ErrorRows.AddRange(one.ErrorRows)
             merged.SkippedRows += one.SkippedRows
             merged.DuplicateRows += MergeSales(merged.Sales, one.Sales)
             If merged.Headers.Length = 0 Then merged.Headers = one.Headers
@@ -188,43 +213,80 @@ Public Module BoothCsvImporter
         Return merged
     End Function
 
-    ''' <summary>既存明細へ追加し、重複として除いた件数を返す。</summary>
+    ''' <summary>
+    ''' 既存明細へ追加し、重複として除いた件数を返す(decision94: 冪等な取込)。
+    ''' 同一内容の明細が複数ある正当なケース(1注文に同額・同商品が複数行など)を
+    ''' 潰さないよう、キーごとの件数(多重集合)で照合する。既存に2件ある明細を
+    ''' 再取込しても2件とも重複として除き、3件目が来れば新規として1件だけ追加する。
+    ''' 期間が重なるCSVを何度取り込んでも二重計上しない。
+    ''' 重複と判定した明細については、後から取り込んだCSVにだけある
+    ''' 手数料実額・受取金額・送料・BOOSTなどの付加情報を既存明細へ補完する。
+    ''' </summary>
     Public Function MergeSales(existing As List(Of SaleRecord),
                                incoming As IEnumerable(Of SaleRecord)) As Integer
-        Dim keys As New HashSet(Of String)(StringComparer.Ordinal)
+        Dim unmatched As New Dictionary(Of String, Queue(Of SaleRecord))(StringComparer.Ordinal)
         For Each sale In existing
             Dim key = SaleKey(sale)
-            If key <> "" Then keys.Add(key)
+            Dim queue As Queue(Of SaleRecord) = Nothing
+            If Not unmatched.TryGetValue(key, queue) Then
+                queue = New Queue(Of SaleRecord)()
+                unmatched(key) = queue
+            End If
+            queue.Enqueue(sale)
         Next
 
         Dim duplicates As Integer = 0
         For Each sale In incoming
             Dim key = SaleKey(sale)
-            If key <> "" AndAlso keys.Contains(key) Then
+            Dim queue As Queue(Of SaleRecord) = Nothing
+            If unmatched.TryGetValue(key, queue) AndAlso queue.Count > 0 Then
+                EnrichSale(queue.Dequeue(), sale)
                 duplicates += 1
                 Continue For
             End If
-            If key <> "" Then keys.Add(key)
             existing.Add(sale)
         Next
         Return duplicates
     End Function
 
+    ''' <summary>重複明細の付加情報を、値がある側で補完する(上書きはしない)。</summary>
+    Private Sub EnrichSale(target As SaleRecord, source As SaleRecord)
+        If target.BoostAmount = 0 AndAlso source.BoostAmount <> 0 Then
+            target.BoostAmount = source.BoostAmount
+        End If
+        If target.ShippingAmount = 0 AndAlso source.ShippingAmount <> 0 Then
+            target.ShippingAmount = source.ShippingAmount
+        End If
+        If Not target.ActualFee.HasValue AndAlso source.ActualFee.HasValue Then
+            target.ActualFee = source.ActualFee
+        End If
+        If target.OtherDeductions = 0 AndAlso source.OtherDeductions <> 0 Then
+            target.OtherDeductions = source.OtherDeductions
+        End If
+        If Not target.ActualReceipt.HasValue AndAlso source.ActualReceipt.HasValue Then
+            target.ActualReceipt = source.ActualReceipt
+        End If
+    End Sub
+
+    ''' <summary>
+    ''' 明細の同一性キー。注文番号が無いCSVでも期間重なりの再取込を
+    ''' 二重計上しないよう項目からキーを作る(注文番号は空文字として含む)。
+    ''' BOOST・送料・手数料実額・その他控除・受取金額は、列の有無が違う
+    ''' CSV同士でも同一明細として扱えるようキーに含めない(任意の付加情報)。
+    ''' 項目境界が曖昧にならないよう長さ付きで符号化する。
+    ''' </summary>
     Private Function SaleKey(sale As SaleRecord) As String
-        If String.IsNullOrWhiteSpace(sale.OrderId) Then Return ""
-        Return String.Join("|", {
-            sale.OrderId.Trim(),
+        Dim fields = {
+            If(sale.OrderId, "").Trim(),
             sale.OrderDate.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
-            sale.ProductName.Trim(),
+            If(sale.ProductName, "").Trim(),
             sale.Amount.ToString(CultureInfo.InvariantCulture),
             sale.Quantity.ToString(CultureInfo.InvariantCulture),
-            sale.BoostAmount.ToString(CultureInfo.InvariantCulture),
-            sale.ShippingAmount.ToString(CultureInfo.InvariantCulture),
-            If(sale.ActualFee.HasValue,
-               sale.ActualFee.Value.ToString(CultureInfo.InvariantCulture), ""),
             sale.RefundAmount.ToString(CultureInfo.InvariantCulture),
-            sale.Status.Trim(),
-            sale.Channel.Trim()})
+            If(sale.Status, "").Trim(),
+            If(sale.Channel, "").Trim()}
+        Return String.Join("|", fields.Select(
+            Function(f) f.Length.ToString(CultureInfo.InvariantCulture) & ":" & f))
     End Function
 
     Private Function FindOtherDeductionIndexes(headers As String(),
