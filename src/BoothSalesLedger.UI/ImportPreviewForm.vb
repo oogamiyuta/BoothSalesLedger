@@ -36,11 +36,12 @@ Public Class ImportPreviewForm
             .ReadOnly = True, .AllowUserToAddRows = False,
             .AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
             .RowHeadersVisible = False}
+        errorGrid.Columns.Add("ファイル", "ファイル")
         errorGrid.Columns.Add("行番号", "行番号")
         errorGrid.Columns.Add("理由", "理由")
         errorGrid.Columns.Add("元の行", "元の行")
         For Each errRow In result.ErrorRows
-            errorGrid.Rows.Add(errRow.RowNumber, errRow.Reason, errRow.RawText)
+            errorGrid.Rows.Add(errRow.SourceName, errRow.RowNumber, errRow.Reason, errRow.RawText)
         Next
         Dim errorPage As New TabPage($"エラー行({result.ErrorRows.Count}件)")
         errorGrid.Dock = DockStyle.Fill

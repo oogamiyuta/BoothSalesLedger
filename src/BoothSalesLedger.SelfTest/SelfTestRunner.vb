@@ -320,6 +320,22 @@ Public Module SelfTestRunner
         h.Check("冪等取込 区切り文字入り商品名は別明細",
                 BoothCsvImporter.MergeSales(trickyLedger, {tricky2}), 0)
         h.Check("冪等取込 区切り文字入りでも両方入る", trickyLedger.Count, 2)
+
+        ' 疎なCSVの後に詳細なCSVを取り込むと、付加情報が補完される
+        Dim sparse = BoothCsvImporter.ImportText(
+            "注文番号,注文日時,商品名,金額" & vbLf &
+            "C030,2026/04/04,商品Z,1000" & vbLf)
+        Dim rich = BoothCsvImporter.ImportText(
+            "注文番号,注文日時,商品名,金額,BOOST,送料(自宅),手数料,受取金額" & vbLf &
+            "C030,2026/04/04,商品Z,1000,100,250,-120,1230" & vbLf)
+        Dim enrichLedger As New List(Of SaleRecord)(sparse.Sales)
+        h.Check("冪等取込 送料列ありでも重複",
+                BoothCsvImporter.MergeSales(enrichLedger, rich.Sales), 1)
+        h.Check("冪等取込 補完後も件数不変", enrichLedger.Count, 1)
+        h.Check("冪等取込 BOOST補完", enrichLedger(0).BoostAmount, 100L)
+        h.Check("冪等取込 送料補完", enrichLedger(0).ShippingAmount, 250L)
+        h.Check("冪等取込 手数料実額補完", enrichLedger(0).Fee, 120L)
+        h.Check("冪等取込 受取金額補完", enrichLedger(0).ActualReceipt.Value, 1230L)
     End Sub
 
     Private Sub TestMappingPreviewAndErrorRows(h As SelfTestHarness)
