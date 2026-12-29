@@ -85,3 +85,8 @@ src\BoothSalesLedger\bin\Release\net10.0-windows\BoothSalesLedger.exe --selftest
 無料版はGPL-3.0です(`LICENSE` に全文)。有料版は別ライセンス(EULA)であり、GPL-3.0は適用されません。
 
 外部コントリビューションを受け付ける場合は、有料版への取り込み可否を含め、権利関係の確認が必要になります。
+
+## 有料版・セット（BOOTH）
+
+- 有料版（1,480円）: https://booth.pm/ja/items/9391998?utm_source=github&utm_medium=readme&utm_campaign=salesledger
+- 販売者・自宅サーバーセット（自宅サーバー構築パックStep1〜3＋外付けHDD索引台帳＋BOOTH売上台帳、単品合計3,940円→2,980円、2027年1月5日まで）: https://booth.pm/ja/items/9402110?utm_source=github&utm_medium=readme&utm_campaign=set20270105
